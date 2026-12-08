@@ -31,8 +31,14 @@ COMMIT_COUNTER	?= $(shell git describe --tags --long --always --match v$(SPEC_VE
 TESTS           = tests/regressions.sh
 export SBD_BINARY := src/sbd
 export SBD_PRELOAD := tests/.libs/libsbdtestbed.so
+# don't assume capabilities to use device-mapper in build environment
 export SBD_USE_DM ?= no
 export SBD_TRANSLATE_AIO ?= no
+# use relaxed timing in build environment
+# 15s watchdog-timeout is the minimum for s390 - the test-harness
+# wouldn't mind going below but we don't want to configure something
+# that couldn't be configured on a real environment either
+export SBD_CREATE_PARAMS ?= -1 15 -4 30
 
 EXTRA_DIST      = sbd.spec tests/regressions.sh man/sbd.8.pod.in
 
