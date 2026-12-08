@@ -321,7 +321,7 @@ test_7() {
 
 test_8() {
 	_log "Non-existent device path"
-	_no sbd -d /dev/kfdifdifdfdlfd -create 2>/dev/null
+	_no sbd -d /dev/kfdifdifdfdlfd create 2>/dev/null
 }
 
 test_9() {
