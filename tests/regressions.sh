@@ -208,13 +208,25 @@ _no() {
 	return 0
 }
 
+_log_check_failed() {
+	# the test still counts as failed, but before dumping the log give
+	# whatever might just be late a grace-time to show up - so a timing
+	# issue can be told apart from the expected not happening at all
+	local grace=$(( ${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2 ))
+
+	_log "--> here we started grace-check" >> ${SBD_PRELOAD_LOG}
+	_log "$1"
+	_log "watch the log for another ${grace} seconds ..."
+	sleep ${grace}
+	cat ${SBD_PRELOAD_LOG}
+	sbd_daemon_cleanup
+	exit 1
+}
+
 _in_log() {
 	grep "$@" ${SBD_PRELOAD_LOG} >/dev/null
 	if [ $? -ne 0 ]; then
-		_log "didn't find '$*' in log:"
-		cat ${SBD_PRELOAD_LOG}
-		sbd_daemon_cleanup
-		exit 1
+		_log_check_failed "didn't find '$*' in log"
 	fi
 }
 
@@ -241,10 +253,7 @@ _wait_in_log() {
 				cs=00$(( c - ${SBD_DATE_RELATIVE_CS} ))
 				stamps="${stamps}$(TZ=UTC date -d "@${cs::-2}.${cs: -2}" "${SBD_DATESTRING}")"
 			done
-			_log "didn't find '$*' in log within ${timeout}s - checks ran at:${stamps}"
-			cat ${SBD_PRELOAD_LOG}
-			sbd_daemon_cleanup
-			exit 1
+			_log_check_failed "didn't find '$*' in log within ${timeout}s - checks ran at:${stamps}"
 		fi
 		sleep 0.5
 	done
