@@ -357,9 +357,16 @@ test_stall_inquisitor() {
 	_log "daemon is up"
 	_ok kill -0 "$(cat ${SBD_PIDFILE})"
 	kill -STOP "$(cat ${SBD_PIDFILE})"
-	sleep $((${WATCHDOG_TIMEOUT} * 2))
-	kill -CONT "$(cat ${SBD_PIDFILE})" 2>/dev/null
-	_in_log "watchdog fired"
+	# the watchdog-firing comes from the testbed's watchdog-child - a
+	# separate process - so it happens while the inquisitor is stopped
+	# and can be waited for, bailing out as soon as it fires; the
+	# daemon is deliberately not resumed afterwards: once it fired
+	# the watchdog-child has taken down the whole process-group, and
+	# if it is only late the stopped daemon keeps the reason to
+	# trigger alive, so that the grace-time before the failed
+	# log-check dumps the log can still catch it - eventually the
+	# cleanup takes down the stopped daemon
+	_wait_in_log $((${WATCHDOG_TIMEOUT} * 2)) "watchdog fired"
 }
 
 test_wipe_slots1() {
@@ -369,8 +376,7 @@ test_wipe_slots1() {
 	_log "daemon is up"
 	sbd_wipe_disk ${D[1]}
 	_log "disk is wiped"
-	sleep $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2))
-	_in_log "watchdog fired"
+	_wait_in_log $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2)) "watchdog fired"
 }
 
 test_wipe_slots2() {
@@ -381,8 +387,7 @@ test_wipe_slots2() {
 	_log "daemon is up"
 	sbd_wipe_disk ${D[1]}
 	_log "disk is wiped"
-	sleep $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2))
-	_in_log "sysrq-trigger ('b')"
+	_wait_in_log $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2)) "sysrq-trigger ('b')"
 	_in_log "reboot (reboot)"
 }
 
@@ -394,14 +399,14 @@ test_wipe_majority() {
 	_log "daemon is up"
 	sbd_wipe_disk ${D[1]}
 	_log "first disk is wiped"
-	# losing a single disk out of three must leave the node alone
+	# losing a single disk out of three must leave the node alone -
+	# nothing to wait for in the log, the point is that nothing happens
 	sleep $((${WATCHDOG_TIMEOUT} * 2))
 	_ok kill -0 "$(cat ${SBD_PIDFILE})"
 	_log "daemon is still alive"
 	sbd_wipe_disk ${D[2]}
 	_log "second disk is wiped - majority is lost"
-	sleep $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2))
-	_in_log "sysrq-trigger ('b')"
+	_wait_in_log $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2)) "sysrq-trigger ('b')"
 	_in_log "reboot (reboot)"
 }
 
@@ -465,8 +470,7 @@ test_timeout_action1() {
 	_log "daemon is up"
 	sbd_wipe_disk ${D[1]}
 	_log "disk is wiped"
-	sleep $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2))
-	_in_log "sysrq-trigger ('o')"
+	_wait_in_log $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2)) "sysrq-trigger ('o')"
 	_in_log "reboot (poweroff)"
 }
 
@@ -478,8 +482,7 @@ test_timeout_action2() {
 	_log "daemon is up"
 	sbd_wipe_disk ${D[1]}
 	_log "disk is wiped"
-	sleep $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2))
-	_in_log "sysrq-trigger ('c')"
+	_wait_in_log $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2)) "sysrq-trigger ('c')"
 }
 
 test_startmode() {
@@ -495,6 +498,7 @@ test_startmode() {
 	# message and stays alive
 	SBD_STARTMODE=always _ok sbd -d ${D[1]} -w /dev/null -n test-1 watch
 	_log "daemon is up"
+	# nothing to wait for in the log - the point is that nothing happens
 	sleep $((${WATCHDOG_TIMEOUT} * 2))
 	_ok kill -0 "$(cat ${SBD_PIDFILE})"
 	_log "daemon is still alive"
