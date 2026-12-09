@@ -539,16 +539,21 @@ sbd_setup
 echo "running sbd-tests with WATCHDOG_TIMEOUT=${WATCHDOG_TIMEOUT}s MSGWAIT_TIMEOUT=${MSGWAIT_TIMEOUT}s"
 
 sep='----------------------------------------------------------------'
+failed=0
 for T in ${SBD_RUN_TESTS}; do
 	_log "------ test_${T} ${sep:13+${#T}}"
 	if ! test_$T ; then
 		# actually tests should exit on failure
 		# just for the case one should come back
 		_log "FAILURE: Test $T"
+		failed=1
 		break
 	fi
 	_log "SUCCESS: Test $T"
 done
 
-echo "SUCCESS: All tests completed"
+if [ ${failed} -eq 0 ]; then
+	echo "SUCCESS: All tests completed"
+fi
+exit ${failed}
 
