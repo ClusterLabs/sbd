@@ -142,6 +142,14 @@ void sbd_set_format_string(int method, const char *daemon);
 int sigqueue_zero(pid_t pid, int sig);
 void notify_parent(void);
 
+/* the timeouts that were explicitly configured via cmdline or
+ * environment - with SBD_FORCE_TIMING these are kept when the
+ * device-header is read, everything else is still taken from it: */
+#define TIMING_WATCHDOG		0x1
+#define TIMING_ALLOCATE		0x2
+#define TIMING_LOOP		0x4
+#define TIMING_MSGWAIT		0x8
+
 /* Tunable defaults: */
 extern int  timeout_watchdog;
 extern int  timeout_watchdog_warn;
@@ -152,6 +160,8 @@ extern int      timeout_loop;
 extern int      timeout_msgwait;
 extern int      timeout_io;
 extern int      timeout_startup;
+extern int  force_timing;
+extern int  configured_timings;
 extern int  watchdog_use;
 extern int  watchdog_set_timeout;
 extern int  skip_rt;
