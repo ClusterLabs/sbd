@@ -31,6 +31,8 @@
 : ${SBD_PRELOAD:="libsbdtestbed.so"}
 : ${SBD_USE_DM:="yes"}
 : ${SBD_TRANSLATE_AIO:="no"}
+# mainly meant to use -1 & -4 creation parameters to override default timeouts
+: ${SBD_CREATE_PARAMS:=""}
 # timestamps prefixing the test-output are rendered with
 # SBD_DATESTRING as date-format-string incl. the leading '+'
 # (just '+' for no timestamps) and are relative to the epoch in
@@ -89,7 +91,7 @@ sbd_setup() {
 	# disk-backed filesystem could be delayed
 	SBD_PIDFILE=$(mktemp ${SBD_IMGPATH}/sbd.pidfile.XXXXXX)
 	SBD_PRELOAD_LOG=$(mktemp ${SBD_IMGPATH}/sbd.logfile.XXXXXX)
-	sbd -d ${D[1]} -2 0 create
+	sbd -d ${D[1]} -2 0 ${SBD_CREATE_PARAMS} create
 	WATCHDOG_TIMEOUT=$(LD_PRELOAD=${SBD_PRELOAD} SBD_DEVICE="${D[1]}" ${SBD_BINARY} dump |grep watchdog|cut -f2 -d:)
 	MSGWAIT_TIMEOUT=$(LD_PRELOAD=${SBD_PRELOAD} SBD_DEVICE="${D[1]}" ${SBD_BINARY} dump |grep msgwait|cut -f2 -d:)
 }
@@ -206,13 +208,25 @@ _no() {
 	return 0
 }
 
+_log_check_failed() {
+	# the test still counts as failed, but before dumping the log give
+	# whatever might just be late a grace-time to show up - so a timing
+	# issue can be told apart from the expected not happening at all
+	local grace=$(( ${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2 ))
+
+	_log "--> here we started grace-check" >> ${SBD_PRELOAD_LOG}
+	_log "$1"
+	_log "watch the log for another ${grace} seconds ..."
+	sleep ${grace}
+	cat ${SBD_PRELOAD_LOG}
+	sbd_daemon_cleanup
+	exit 1
+}
+
 _in_log() {
 	grep "$@" ${SBD_PRELOAD_LOG} >/dev/null
 	if [ $? -ne 0 ]; then
-		_log "didn't find '$*' in log:"
-		cat ${SBD_PRELOAD_LOG}
-		sbd_daemon_cleanup
-		exit 1
+		_log_check_failed "didn't find '$*' in log"
 	fi
 }
 
@@ -239,10 +253,7 @@ _wait_in_log() {
 				cs=00$(( c - ${SBD_DATE_RELATIVE_CS} ))
 				stamps="${stamps}$(TZ=UTC date -d "@${cs::-2}.${cs: -2}" "${SBD_DATESTRING}")"
 			done
-			_log "didn't find '$*' in log within ${timeout}s - checks ran at:${stamps}"
-			cat ${SBD_PRELOAD_LOG}
-			sbd_daemon_cleanup
-			exit 1
+			_log_check_failed "didn't find '$*' in log within ${timeout}s - checks ran at:${stamps}"
 		fi
 		sleep 0.5
 	done
@@ -250,7 +261,7 @@ _wait_in_log() {
 
 test_1() {
 	_log "Creating three devices"
-	_ok sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} -2 0 create
+	_ok sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} -2 0 ${SBD_CREATE_PARAMS} create
 	_ok sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} dump
 }
 
@@ -302,17 +313,17 @@ test_6() {
 
 test_101() {
 	_log "Creating one device"
-	_ok sbd -d ${D[1]} -2 0 create
+	_ok sbd -d ${D[1]} -2 0 ${SBD_CREATE_PARAMS} create
 }
 
 test_102() {
 	_log "Creating two devices"
-	_ok sbd -d ${D[1]} -d ${D[2]} -2 0 create
+	_ok sbd -d ${D[1]} -d ${D[2]} -2 0 ${SBD_CREATE_PARAMS} create
 }
 
 test_7() {
 	_log "Allocate all slots plus 1"
-	_ok sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} -2 0 create
+	_ok sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} -2 0 ${SBD_CREATE_PARAMS} create
 	for S in `seq 255` ; do
 		_ok sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} allocate "test-$S"
 	done
@@ -321,7 +332,7 @@ test_7() {
 
 test_8() {
 	_log "Non-existent device path"
-	_no sbd -d /dev/kfdifdifdfdlfd -create 2>/dev/null
+	_no sbd -d /dev/kfdifdifdfdlfd ${SBD_CREATE_PARAMS} create 2>/dev/null
 }
 
 test_9() {
@@ -346,9 +357,16 @@ test_stall_inquisitor() {
 	_log "daemon is up"
 	_ok kill -0 "$(cat ${SBD_PIDFILE})"
 	kill -STOP "$(cat ${SBD_PIDFILE})"
-	sleep $((${WATCHDOG_TIMEOUT} * 2))
-	kill -CONT "$(cat ${SBD_PIDFILE})" 2>/dev/null
-	_in_log "watchdog fired"
+	# the watchdog-firing comes from the testbed's watchdog-child - a
+	# separate process - so it happens while the inquisitor is stopped
+	# and can be waited for, bailing out as soon as it fires; the
+	# daemon is deliberately not resumed afterwards: once it fired
+	# the watchdog-child has taken down the whole process-group, and
+	# if it is only late the stopped daemon keeps the reason to
+	# trigger alive, so that the grace-time before the failed
+	# log-check dumps the log can still catch it - eventually the
+	# cleanup takes down the stopped daemon
+	_wait_in_log $((${WATCHDOG_TIMEOUT} * 2)) "watchdog fired"
 }
 
 test_wipe_slots1() {
@@ -358,46 +376,44 @@ test_wipe_slots1() {
 	_log "daemon is up"
 	sbd_wipe_disk ${D[1]}
 	_log "disk is wiped"
-	sleep $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2))
-	_in_log "watchdog fired"
+	_wait_in_log $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2)) "watchdog fired"
 }
 
 test_wipe_slots2() {
 	_log "Wipe slots test (without watchdog)"
 	sbd_daemon_cleanup
-	sbd -d ${D[1]} create
+	sbd -d ${D[1]} ${SBD_CREATE_PARAMS} create
 	_ok sbd -d ${D[1]} -w /dev/null -n test-1 watch
 	_log "daemon is up"
 	sbd_wipe_disk ${D[1]}
 	_log "disk is wiped"
-	sleep $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2))
-	_in_log "sysrq-trigger ('b')"
+	_wait_in_log $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2)) "sysrq-trigger ('b')"
 	_in_log "reboot (reboot)"
 }
 
 test_wipe_majority() {
 	_log "Wipe disks until majority is lost test"
 	sbd_daemon_cleanup
-	sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} create
+	sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} ${SBD_CREATE_PARAMS} create
 	_ok sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} -w /dev/null -n test-1 watch
 	_log "daemon is up"
 	sbd_wipe_disk ${D[1]}
 	_log "first disk is wiped"
-	# losing a single disk out of three must leave the node alone
+	# losing a single disk out of three must leave the node alone -
+	# nothing to wait for in the log, the point is that nothing happens
 	sleep $((${WATCHDOG_TIMEOUT} * 2))
 	_ok kill -0 "$(cat ${SBD_PIDFILE})"
 	_log "daemon is still alive"
 	sbd_wipe_disk ${D[2]}
 	_log "second disk is wiped - majority is lost"
-	sleep $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2))
-	_in_log "sysrq-trigger ('b')"
+	_wait_in_log $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2)) "sysrq-trigger ('b')"
 	_in_log "reboot (reboot)"
 }
 
 test_message1() {
 	_log "Message test (reset)"
 	sbd_daemon_cleanup
-	sbd -d ${D[1]} create
+	sbd -d ${D[1]} ${SBD_CREATE_PARAMS} create
 	_ok sbd -d ${D[1]} -w /dev/null -n test-1 watch
 	_log "daemon is up"
 	sbd -d ${D[1]} message test-1 reset
@@ -409,7 +425,7 @@ test_message1() {
 test_message2() {
 	_log "Message test (off)"
 	sbd_daemon_cleanup
-	sbd -d ${D[1]} create
+	sbd -d ${D[1]} ${SBD_CREATE_PARAMS} create
 	_ok sbd -d ${D[1]} -w /dev/null -n test-1 watch
 	_log "daemon is up"
 	sbd -d ${D[1]} message test-1 off
@@ -421,7 +437,7 @@ test_message2() {
 test_message3() {
 	_log "Message test (crashdump)"
 	sbd_daemon_cleanup
-	sbd -d ${D[1]} create
+	sbd -d ${D[1]} ${SBD_CREATE_PARAMS} create
 	_ok sbd -d ${D[1]} -w /dev/null -n test-1 watch
 	_log "daemon is up"
 	sbd -d ${D[1]} message test-1 crashdump
@@ -434,7 +450,7 @@ test_message_disks() {
 	# a single creation upfront does - the leftover fencing-message
 	# of an iteration is wiped by the servants on first start
 	# (startmode always, the default)
-	sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} create
+	sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} ${SBD_CREATE_PARAMS} create
 	for N in 1 2 3; do
 		sbd_daemon_cleanup
 		_ok sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} -w /dev/null -n test-1 watch
@@ -449,32 +465,30 @@ test_message_disks() {
 test_timeout_action1() {
 	_log "Timeout action test (off)"
 	sbd_daemon_cleanup
-	sbd -d ${D[1]} create
+	sbd -d ${D[1]} ${SBD_CREATE_PARAMS} create
 	SBD_TIMEOUT_ACTION=off _ok sbd -d ${D[1]} -w /dev/null -n test-1 watch
 	_log "daemon is up"
 	sbd_wipe_disk ${D[1]}
 	_log "disk is wiped"
-	sleep $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2))
-	_in_log "sysrq-trigger ('o')"
+	_wait_in_log $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2)) "sysrq-trigger ('o')"
 	_in_log "reboot (poweroff)"
 }
 
 test_timeout_action2() {
 	_log "Timeout action test (crashdump)"
 	sbd_daemon_cleanup
-	sbd -d ${D[1]} create
+	sbd -d ${D[1]} ${SBD_CREATE_PARAMS} create
 	SBD_TIMEOUT_ACTION=crashdump _ok sbd -d ${D[1]} -w /dev/null -n test-1 watch
 	_log "daemon is up"
 	sbd_wipe_disk ${D[1]}
 	_log "disk is wiped"
-	sleep $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2))
-	_in_log "sysrq-trigger ('c')"
+	_wait_in_log $((${MSGWAIT_TIMEOUT} + ${WATCHDOG_TIMEOUT} * 2)) "sysrq-trigger ('c')"
 }
 
 test_startmode() {
 	_log "Startmode test (clean vs. always)"
 	sbd_daemon_cleanup
-	sbd -d ${D[1]} create
+	sbd -d ${D[1]} ${SBD_CREATE_PARAMS} create
 	_ok sbd -d ${D[1]} allocate test-1
 	_ok sbd -d ${D[1]} message test-1 reset
 	# with the fencing message left in the slot of the local node
@@ -484,6 +498,7 @@ test_startmode() {
 	# message and stays alive
 	SBD_STARTMODE=always _ok sbd -d ${D[1]} -w /dev/null -n test-1 watch
 	_log "daemon is up"
+	# nothing to wait for in the log - the point is that nothing happens
 	sleep $((${WATCHDOG_TIMEOUT} * 2))
 	_ok kill -0 "$(cat ${SBD_PIDFILE})"
 	_log "daemon is still alive"
@@ -496,7 +511,7 @@ test_failtest() {
 	# tell apart in the output on failure
 	sleep 10
 	sbd_daemon_cleanup
-	sbd -d ${D[1]} create
+	sbd -d ${D[1]} ${SBD_CREATE_PARAMS} create
 	_ok sbd -d ${D[1]} -w /dev/null -n test-1 watch
 	_log "daemon is up"
 	sbd -d ${D[1]} message test-1 reset
@@ -513,6 +528,7 @@ echo "SBD_BINARY = \"${SBD_BINARY}\""
 echo "SBD_PRELOAD = \"${SBD_PRELOAD}\""
 echo "SBD_USE_DM = \"${SBD_USE_DM}\""
 echo "SBD_TRANSLATE_AIO = \"${SBD_TRANSLATE_AIO}\""
+echo "SBD_CREATE_PARAMS = \"${SBD_CREATE_PARAMS}\""
 echo "SBD_RUN_TESTS = \"${SBD_RUN_TESTS}\""
 echo "SBD_DATESTRING = \"${SBD_DATESTRING}\""
 echo "SBD_DATE_RELATIVE_NS = \"${SBD_DATE_RELATIVE_NS}\""
@@ -523,16 +539,21 @@ sbd_setup
 echo "running sbd-tests with WATCHDOG_TIMEOUT=${WATCHDOG_TIMEOUT}s MSGWAIT_TIMEOUT=${MSGWAIT_TIMEOUT}s"
 
 sep='----------------------------------------------------------------'
+failed=0
 for T in ${SBD_RUN_TESTS}; do
 	_log "------ test_${T} ${sep:13+${#T}}"
 	if ! test_$T ; then
 		# actually tests should exit on failure
 		# just for the case one should come back
 		_log "FAILURE: Test $T"
+		failed=1
 		break
 	fi
 	_log "SUCCESS: Test $T"
 done
 
-echo "SUCCESS: All tests completed"
+if [ ${failed} -eq 0 ]; then
+	echo "SUCCESS: All tests completed"
+fi
+exit ${failed}
 
