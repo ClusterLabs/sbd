@@ -296,6 +296,35 @@ static int header_write(struct sbd_context *st, struct sector_header_s *s_header
 	return sector_write(st, 0, s_header);
 }
 
+static void
+header_timings_adopt(struct sector_header_s *s_header)
+{
+	/* the device-header is the source of truth for the timeouts the
+	 * nodes run on - only with SBD_FORCE_TIMING the timeouts that
+	 * were explicitly configured via cmdline or environment (tracked
+	 * in configured_timings) are kept, everything not handed in is
+	 * still taken from the header */
+	if (!force_timing) {
+		timeout_watchdog = s_header->timeout_watchdog;
+		timeout_allocate = s_header->timeout_allocate;
+		timeout_loop     = s_header->timeout_loop;
+		timeout_msgwait  = s_header->timeout_msgwait;
+		return;
+	}
+	if (!(configured_timings & TIMING_WATCHDOG)) {
+		timeout_watchdog = s_header->timeout_watchdog;
+	}
+	if (!(configured_timings & TIMING_ALLOCATE)) {
+		timeout_allocate = s_header->timeout_allocate;
+	}
+	if (!(configured_timings & TIMING_LOOP)) {
+		timeout_loop = s_header->timeout_loop;
+	}
+	if (!(configured_timings & TIMING_MSGWAIT)) {
+		timeout_msgwait = s_header->timeout_msgwait;
+	}
+}
+
 static int
 header_read(struct sbd_context *st, struct sector_header_s *s_header)
 {
@@ -307,11 +336,7 @@ header_read(struct sbd_context *st, struct sector_header_s *s_header)
 	s_header->timeout_allocate = ntohl(s_header->timeout_allocate);
 	s_header->timeout_loop = ntohl(s_header->timeout_loop);
 	s_header->timeout_msgwait = ntohl(s_header->timeout_msgwait);
-	/* This sets the global defaults: */
-	timeout_watchdog = s_header->timeout_watchdog;
-	timeout_allocate = s_header->timeout_allocate;
-	timeout_loop     = s_header->timeout_loop;
-	timeout_msgwait  = s_header->timeout_msgwait;
+	header_timings_adopt(s_header);
 
 	return 0;
 }
@@ -1025,11 +1050,8 @@ void open_any_device(struct servants_list_item *servants)
 	}
 
 	if (hdr_cur) {
-		timeout_watchdog = hdr_cur->timeout_watchdog;
-		timeout_allocate = hdr_cur->timeout_allocate;
-		timeout_loop = hdr_cur->timeout_loop;
-		timeout_msgwait = hdr_cur->timeout_msgwait;
-	} else { 
+		header_timings_adopt(hdr_cur);
+	} else {
 		cl_log(LOG_ERR, "No devices were available at start-up within %i seconds.",
 				timeout_startup);
 		exit(1);

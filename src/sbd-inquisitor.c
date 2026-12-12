@@ -978,6 +978,18 @@ int main(int argc, char **argv, char **envp)
         value = get_env_option("SBD_WATCHDOG_TIMEOUT");
         if(value) {
             timeout_watchdog = crm_get_msec(value) / 1000;
+            configured_timings |= TIMING_WATCHDOG;
+        }
+
+        value = get_env_option("SBD_FORCE_TIMING");
+        if(value) {
+            force_timing = crm_is_true(value);
+            if (force_timing) {
+                cl_log(LOG_WARNING, "SBD_FORCE_TIMING set - running with "
+                        "the timeouts explicitly configured via cmdline "
+                        "or environment, everything else is still taken "
+                        "from the device-header");
+            }
         }
 
         value = get_env_option("SBD_PIDFILE");
@@ -1112,15 +1124,19 @@ int main(int argc, char **argv, char **envp)
 			break;
 		case '1':
 			timeout_watchdog = sanitized_num_optarg;
+			configured_timings |= TIMING_WATCHDOG;
 			break;
 		case '2':
 			timeout_allocate = sanitized_num_optarg;
+			configured_timings |= TIMING_ALLOCATE;
 			break;
 		case '3':
 			timeout_loop = sanitized_num_optarg;
+			configured_timings |= TIMING_LOOP;
 			break;
 		case '4':
 			timeout_msgwait = sanitized_num_optarg;
+			configured_timings |= TIMING_MSGWAIT;
 			break;
 		case '5':
 			timeout_watchdog_warn = sanitized_num_optarg;

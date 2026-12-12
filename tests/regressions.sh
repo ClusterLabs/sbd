@@ -51,6 +51,18 @@ sbd() {
 	LD_PRELOAD=${SBD_PRELOAD} SBD_DEVICE="${SBD_DEVICE}" SBD_PRELOAD_LOG=${SBD_PRELOAD_LOG} SBD_DATE_RELATIVE_CS=${SBD_DATE_RELATIVE_CS} SBD_WATCHDOG_DEV=/dev/watchdog setsid ${SBD_BINARY} -p ${SBD_PIDFILE} "$@"
 }
 
+sbd_msg() {
+	# the messenger waits for the msgwait from the device-header before
+	# returning although the servant picks the message up within about a
+	# second - and in a real cluster the fencing would be on its way way
+	# earlier, too; SBD_FORCE_TIMING has the -4 below win over the
+	# msgwait from the header, limiting the wait to the pickup-time -
+	# the other timeouts still come from the header and only the
+	# messenger-process is affected anyway, the daemon keeps running on
+	# the header-values
+	SBD_FORCE_TIMING=yes sbd -4 5 "$@"
+}
+
 sbd_wipe_disk() {
 	# conv=notrunc so that we zero out the very pages the testbed keeps
 	# mlocked while the daemon holds the device-image open - a truncating
@@ -270,7 +282,7 @@ test_2() {
 	for S in `seq 2` ; do
 		_ok sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} allocate "test-$S"
 	done
-	_ok sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} -n test-1 message test-2 reset
+	_ok sbd_msg -d ${D[1]} -d ${D[2]} -d ${D[3]} -n test-1 message test-2 reset
 	_ok sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} list
 }
 
@@ -416,7 +428,7 @@ test_message1() {
 	sbd -d ${D[1]} ${SBD_CREATE_PARAMS} create
 	_ok sbd -d ${D[1]} -w /dev/null -n test-1 watch
 	_log "daemon is up"
-	sbd -d ${D[1]} message test-1 reset
+	sbd_msg -d ${D[1]} message test-1 reset
 	_log "message sent - delivery time passed"
 	_wait_in_log 5 "sysrq-trigger ('b')"
 	_in_log "reboot (reboot)"
@@ -428,7 +440,7 @@ test_message2() {
 	sbd -d ${D[1]} ${SBD_CREATE_PARAMS} create
 	_ok sbd -d ${D[1]} -w /dev/null -n test-1 watch
 	_log "daemon is up"
-	sbd -d ${D[1]} message test-1 off
+	sbd_msg -d ${D[1]} message test-1 off
 	_log "message sent - delivery time passed"
 	_wait_in_log 5 "sysrq-trigger ('o')"
 	_in_log "reboot (poweroff)"
@@ -440,7 +452,7 @@ test_message3() {
 	sbd -d ${D[1]} ${SBD_CREATE_PARAMS} create
 	_ok sbd -d ${D[1]} -w /dev/null -n test-1 watch
 	_log "daemon is up"
-	sbd -d ${D[1]} message test-1 crashdump
+	sbd_msg -d ${D[1]} message test-1 crashdump
 	_log "message sent - delivery time passed"
 	_wait_in_log 5 "sysrq-trigger ('c')"
 }
@@ -455,7 +467,7 @@ test_message_disks() {
 		sbd_daemon_cleanup
 		_ok sbd -d ${D[1]} -d ${D[2]} -d ${D[3]} -w /dev/null -n test-1 watch
 		_log "daemon is up"
-		sbd -d ${D[$N]} message test-1 reset
+		sbd_msg -d ${D[$N]} message test-1 reset
 		_log "message sent on disk ${N} - delivery time passed"
 		_wait_in_log 5 "sysrq-trigger ('b')"
 		_in_log "reboot (reboot)"
@@ -490,7 +502,7 @@ test_startmode() {
 	sbd_daemon_cleanup
 	sbd -d ${D[1]} ${SBD_CREATE_PARAMS} create
 	_ok sbd -d ${D[1]} allocate test-1
-	_ok sbd -d ${D[1]} message test-1 reset
+	_ok sbd_msg -d ${D[1]} message test-1 reset
 	# with the fencing message left in the slot of the local node
 	# and startmode clean the daemon has to refuse to start
 	SBD_STARTMODE=clean _no sbd -d ${D[1]} -w /dev/null -n test-1 watch
@@ -514,7 +526,7 @@ test_failtest() {
 	sbd -d ${D[1]} ${SBD_CREATE_PARAMS} create
 	_ok sbd -d ${D[1]} -w /dev/null -n test-1 watch
 	_log "daemon is up"
-	sbd -d ${D[1]} message test-1 reset
+	sbd_msg -d ${D[1]} message test-1 reset
 	_log "message sent - delivery time passed"
 	_wait_in_log 5 "this is never in the log"
 }

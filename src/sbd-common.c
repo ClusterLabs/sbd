@@ -39,6 +39,14 @@ int  timeout_loop               = 1;
 int  timeout_io                 = 3;
 int  timeout_startup            = 120;
 
+/* if set, the timeouts explicitly configured via cmdline or environment
+ * are kept rather than overruled from the device-header: */
+int  force_timing               = 0;
+
+/* the timeouts that were explicitly configured via cmdline or
+ * environment - see the TIMING_* defines in sbd.h */
+int  configured_timings         = 0;
+
 int  watchdog_use               = 1;
 int  watchdog_set_timeout       = 1;
 int  timeout_watchdog_crashdump = 0;
